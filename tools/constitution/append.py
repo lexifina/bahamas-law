@@ -317,5 +317,187 @@ def main():
         git(repo, 'update-ref', 'refs/heads/main', c3, head)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Add the Bahamas Independence Act 1973 (UK, 1973 c. 27) as enacted, a reference text named by the Constitution.
+#
+#     python -X utf8 tools/constitution/append.py --independence-act [data.xml]
+#
+# Fetches (or reads) legislation.gov.uk's XML of the Act as enacted (SOURCE) and writes
+# foreign/united-kingdom/1973-bahamas-independence-act/: one file per section (s-001 ... s-007) and per Schedule
+# (schedule-1 ...), plus a README. The Bahamas Independence Order 1973 (S.I. 1973 No. 1080), whose Schedule is the
+# Constitution, is made under this Act. Every <Text> element of the source must appear, in order, in the files
+# written ("N/N"). Commit with Kind: reference, author the Parliament of the United Kingdom, author date noon
+# (London) on the Royal Assent day, 1973-06-14. Standard library only.
+# ---------------------------------------------------------------------------------------------------------------
+
+import hashlib
+import re
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+import json
+from pathlib import Path as _Path
+
+UKPGA_SOURCE = 'https://www.legislation.gov.uk/ukpga/1973/27/enacted/data.xml'
+OUT = _Path(__file__).resolve().parents[2] / 'foreign' / 'united-kingdom' / '1973-bahamas-independence-act'
+NS = '{http://www.legislation.gov.uk/namespaces/legislation}'
+LEVEL = {'P2': '({})', 'P3': '({})', 'P4': '({})', 'P5': '({})'}
+
+
+def tag(e):
+    return e.tag.replace(NS, '')
+
+
+def text_of(e):
+    return re.sub(r'\s+', ' ', ''.join(e.itertext())).strip()
+
+
+def emit(e, out, prefix=''):
+    t = tag(e)
+    if t == 'Text':
+        out.append(prefix + text_of(e))
+        return ''
+    if t in ('Title', 'Number', 'Reference') or t == 'Pnumber':
+        return prefix
+    if t in LEVEL:
+        num = e.find(NS + 'Pnumber')
+        prefix = prefix + LEVEL[t].format(num.text.strip()) + ' ' if num is not None else prefix
+    if t == 'Tabular':
+        for row in e.iter():
+            if row.tag.endswith('}tr'):
+                out.append('| ' + ' | '.join(text_of(c) for c in row if c.tag.endswith(('}td', '}th'))) + ' |')
+        return ''
+    for c in e:
+        prefix = emit(c, out, prefix) or ''
+    return prefix
+
+
+def independence_act():
+    xml = [a for a in sys.argv if a.endswith('.xml')]
+    raw = _Path(xml[0]).read_bytes() if xml else urllib.request.urlopen(
+        urllib.request.Request(UKPGA_SOURCE, headers={'User-Agent': 'Mozilla/5.0'}), timeout=120).read()
+    root = ET.fromstring(raw)
+    files = {}
+    pre = root.find('.//' + NS + 'PrimaryPrelims')
+    lt = pre.find(NS + 'LongTitle')
+    ef = pre.find('.//' + NS + 'EnactingText')
+    files['preamble'] = '# Long title and enacting formula\n\n%s\n\n%s\n' % (text_of(lt), text_of(ef))
+    body = root.find('.//' + NS + 'Body')
+    for g in body.iter(NS + 'P1group'):
+        p1 = g.find(NS + 'P1')
+        n = p1.find(NS + 'Pnumber').text.strip()
+        out = []
+        emit(p1, out)
+        files['s-%03d' % int(n)] = '# %s. %s\n\n%s\n' % (n, text_of(g.find(NS + 'Title')), '\n\n'.join(out))
+    for s in root.iter(NS + 'Schedule'):
+        num = text_of(s.find(NS + 'Number'))
+        title = text_of(s.find('.//' + NS + 'TitleBlock'))
+        out = []
+        sb = s.find(NS + 'ScheduleBody')
+        for c in sb:
+            if tag(c) == 'P1':
+                n = c.find(NS + 'Pnumber').text.strip()
+                sub = []
+                emit(c, sub)
+                out.append(n + '. ' + '\n\n'.join(sub))
+            elif tag(c) in ('Pblock', 'Part'):
+                for x in c:
+                    if tag(x) == 'Title':
+                        out.append('## ' + text_of(x))
+                    elif tag(x) == 'P1':
+                        n = x.find(NS + 'Pnumber').text.strip()
+                        sub = []
+                        emit(x, sub)
+                        out.append(n + '. ' + '\n\n'.join(sub))
+                    else:
+                        emit(x, out)
+            else:
+                emit(c, out)
+        files['schedule-%s' % num.split()[-1]] = '# %s: %s\n\n%s\n' % (num, title, '\n\n'.join(out))
+    texts = [text_of(t) for t in root.find('.//' + NS + 'Primary').iter(NS + 'Text')]
+    texts = [t for t in texts if t]
+    joined = '\n'.join(files[k] for k in sorted(files, key=lambda k: (k != 'preamble', k.startswith('sch'), k)))
+    pos = ok = 0
+    for t in texts:
+        i = joined.find(t, pos)
+        if i >= 0:
+            ok += 1
+            pos = i + len(t)
+    print("%d/%d source text elements in order" % (ok, len(texts)))
+    if "--debug" in sys.argv: [print(repr(t[:150])) for t in texts if t not in joined]
+    if ok != len(texts):
+        sys.exit(1)
+    OUT.mkdir(parents=True, exist_ok=True)
+    files['README'] = README.format(n=sum(k.startswith('s-') for k in files), m=sum(k.startswith('sch') for k in files),
+                                    url=UKPGA_SOURCE, sha=hashlib.sha256(raw).hexdigest())
+    for k, v in files.items():
+        (OUT / (k + '.md')).write_text(v, encoding='utf-8', newline='\n')
+    print(sorted(files))
+
+
+README = """# Bahamas Independence Act 1973 (United Kingdom, 1973 c. 27)
+
+Reference text named by the Constitution: The Bahamas Independence Order 1973 (S.I. 1973 No. 1080), whose Schedule
+is the Constitution of the Commonwealth of The Bahamas, was made under this Act; s. 1 fixes the appointed day,
+10 July 1973. It is an Act of the Parliament of the United Kingdom, not Bahamian legislation.
+
+- Royal Assent 1973-06-14.
+- Text: the Act as enacted, from legislation.gov.uk ({url}), Crown copyright, Open Government Licence v3.0.
+  Spelling errors of the source are kept (s. 1(2) "1he Bahamas").
+- The long title and enacting formula (preamble.md), one file per section ({n}) and per Schedule ({m}). Marginal citations are left out.
+- Source XML sha256: {sha}
+"""
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# constitution/schedule/notes.json: the editorial notes of the revised edition LRO 1/2006 and the 2017 amendment
+#
+#     python -X utf8 tools/constitution/append.py --notes <lro-1-2006.txt>
+#
+# <lro-1-2006.txt> is the text layer of the LRO 1/2006 PDF (SOURCES' first entry). Its five footnotes are quoted
+# against the provisions their markers follow; each footnote must occur in the text ("N/N"). Commit with
+# Kind: documentation.
+# ---------------------------------------------------------------------------------------------------------------
+LRO_URL = 'https://laws.bahamas.gov.bs/cms/images/LEGISLATION/PRINCIPAL/1973/1973-1080/1973-1080_1.pdf'
+ACT_2017_URL = 'https://laws.bahamas.gov.bs/cms/images/LEGISLATION/AMENDING/2017/2017-0020A/2017-0020A.pdf'
+LRO_NOTES = [
+    ('Title (S.I. 1973 No. 1080)', 'This is the text of the 1973 Constitution which to date has not been amended.'),
+    ('Article 5(2) ("the Immigration Act 1967")', 'Statute Law of the Bahama Islands, No. 25 of 1967.'),
+    ('Article 96(7) ("the Commissions of Inquiry Act")', 'Statute Law of The Bahamas, 2000 Revised Edition, Ch. 184.'),
+    ('Article 102(7) ("the Commissions of Inquiry Act")', 'Statute Law of The Bahamas, Revised Edition 2000, Ch. 184.'),
+    ('Article 137(1), "the Police Force" ("the Police Act 1965")',
+     'Statute Law of The Bahamas, 2000 Revised Edition, Ch. 205.'),
+]
+NOTES_LINE = ('Editorial notes of the revised edition LRO 1/2006 (footnotes) and the 2017 amendment: '
+              '[notes.json](notes.json).')
+
+
+def lro_notes(txt_path):
+    text = re.sub(r'\s+', ' ', _Path(txt_path).read_text(encoding='utf-8'))
+    ok = sum(1 for _, n in LRO_NOTES if n in text)
+    print('%d/%d notes found in the LRO text' % (ok, len(LRO_NOTES)))
+    if ok != len(LRO_NOTES):
+        sys.exit(1)
+    data = {'status': [], 'notes': [{'provision': p, 'note': n + ' (LRO 1/2006 footnote)', 'source': LRO_URL}
+                                    for p, n in LRO_NOTES]}
+    data['notes'].append({'provision': 'Articles 78, 78A, 78B',
+                          'note': 'Article 78 repealed and replaced by Articles 78, 78A and 78B by the Constitution '
+                                  '(Amendment) Act, 2017 (No. 20 of 2017), s. 3; in operation 2018-05-10 (S.I. No. 18 '
+                                  'of 2018). The LRO 1/2006 note on the title predates it.',
+                          'source': ACT_2017_URL})
+    base = _Path(__file__).resolve().parents[2] / 'constitution' / 'schedule'
+    (base / 'notes.json').write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8',
+                                     newline='\n')
+    readme = base / 'README.md'
+    body = readme.read_text(encoding='utf-8')
+    if NOTES_LINE not in body:
+        readme.write_text(body.rstrip('\n') + '\n\n' + NOTES_LINE + '\n', encoding='utf-8', newline='\n')
+
+
 if __name__ == '__main__':
-    main()
+    if '--independence-act' in sys.argv:
+        independence_act()
+    elif '--notes' in sys.argv:
+        lro_notes(sys.argv[sys.argv.index('--notes') + 1])
+    else:
+        main()

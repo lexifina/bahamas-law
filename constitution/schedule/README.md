@@ -187,3 +187,5 @@ below; they are not files.
 | 136. Establishment of office and functions of Auditor-General | [art-136.md](art-136.md) |
 | **CHAPTER X INTERPRETATION** | |
 | 137. Interpretation | [art-137.md](art-137.md) |
+
+Editorial notes of the revised edition LRO 1/2006 (footnotes) and the 2017 amendment: [notes.json](notes.json).
