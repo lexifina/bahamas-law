@@ -26,3 +26,10 @@ Commenced: 1973-07-10. Laws the edition lists: none.
 | [s-015](s-015.md) | 15. |
 | [s-016](s-016.md) | 16. |
 | [s-017](s-017.md) | 17. |
+
+## Layout
+
+The files above are The Bahamas Independence Order 1973 itself (its preamble and sections 1 to 17). The Constitution
+of the Commonwealth of The Bahamas is the Schedule to the Order: its preamble and articles are in
+[schedule/](schedule/README.md), one file per article (`art-001.md` to `art-137.md`, with `art-078-a.md` and
+`art-078-b.md`), as amended by the Constitution (Amendment) Act, 2017.
